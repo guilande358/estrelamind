@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, X } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -6,11 +6,12 @@ import { useVoiceCapture, STOP_WORDS, containsAny, stripTrailingStopWord } from 
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { acquireMicrophone, canUseMicrophone, releaseGlobalStream, stopStream } from "@/lib/audioStreams";
+import { acquireMicrophone, canUseMicrophone, stopStream } from "@/lib/audioStreams";
 
 const VoiceCaptureOverlay = () => {
   const { isOpen, close, setPendingText } = useVoiceCapture();
-  const speech = useSpeechRecognition();
+  const endedRef = useRef<() => void>(() => {});
+  const speech = useSpeechRecognition(() => endedRef.current());
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
@@ -20,21 +21,26 @@ const VoiceCaptureOverlay = () => {
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
-  const releaseAudioStreams = () => {
+  const captureAbortRef = useRef<AbortController | null>(null);
+  const releaseAudioStreams = useCallback(() => {
+    captureAbortRef.current?.abort();
+    captureAbortRef.current = null;
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     stopStream(streamRef.current);
     streamRef.current = null;
-    releaseGlobalStream();
     try { audioCtxRef.current?.close().catch(() => {}); } catch { /* ignore */ }
     audioCtxRef.current = null;
     setLevel(0);
-  };
+  }, []);
+  endedRef.current = () => { releaseAudioStreams(); close(); };
 
   // Start microphone visualizer + recognition when opened
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
+    const controller = new AbortController();
+    captureAbortRef.current = controller;
 
     const start = async () => {
       if (!speech.isSupported) {
@@ -48,12 +54,12 @@ const VoiceCaptureOverlay = () => {
         return;
       }
       try {
-        const stream = await acquireMicrophone();
+        const stream = await acquireMicrophone(controller.signal);
+        if (cancelled || controller.signal.aborted) { stopStream(stream); return; }
         if (!stream) throw new Error("mic unavailable");
         if (cancelled) {
           stopStream(stream);
-          releaseGlobalStream();
-          return;
+                return;
         }
         streamRef.current = stream;
         const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -76,15 +82,18 @@ const VoiceCaptureOverlay = () => {
           tick();
         }
       } catch (e) {
+        if (cancelled || controller.signal.aborted) return;
         console.error("Mic access denied:", e);
         releaseAudioStreams();
         toast({ title: t("offload.micDenied", { defaultValue: "Não foi possível aceder ao microfone" }), variant: "destructive" });
         close();
         return;
+      } finally {
+        if (cancelled || controller.signal.aborted) stopStream(streamRef.current);
       }
       if (cancelled) return;
       speech.reset();
-      speech.start();
+      if (!speech.start()) { releaseAudioStreams(); close(); }
     };
     start();
 
@@ -134,13 +143,13 @@ const VoiceCaptureOverlay = () => {
 
   return (
     <div className="fixed inset-0 z-[100] bg-background/95 backdrop-blur-xl flex flex-col items-center justify-center animate-fade-in">
-      <button
+      <Button variant="ghost" size="icon"
         onClick={cancel}
         className="absolute top-6 right-6 w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center"
         aria-label={t("offload.cancel")}
       >
         <X className="w-5 h-5" />
-      </button>
+      </Button>
 
       <div className="relative flex items-center justify-center" style={{ width: 220, height: 220 }}>
         {/* Pulse rings driven by mic level */}

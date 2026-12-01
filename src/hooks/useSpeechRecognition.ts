@@ -1,12 +1,14 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { canUseMicrophone } from '@/lib/audioStreams';
 
 interface SpeechRecognitionHook {
   transcript: string;
   interimTranscript: string;
   isListening: boolean;
   isSupported: boolean;
-  start: () => void;
+  error: string | null;
+  start: () => boolean;
   stop: () => void;
   reset: () => void;
 }
@@ -23,15 +25,18 @@ const getRecognitionCtor = (): any =>
     ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null
     : null;
 
-export const useSpeechRecognition = (): SpeechRecognitionHook => {
+export const useSpeechRecognition = (onSessionEnd?: () => void): SpeechRecognitionHook => {
   const { i18n } = useTranslation();
   const [transcript, setTranscript] = useState('');
   const [interimTranscript, setInterimTranscript] = useState('');
   const [isListening, setIsListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const endRef = useRef(onSessionEnd);
+  endRef.current = onSessionEnd;
   const recognitionRef = useRef<any>(null);
 
   const SpeechRecognition = getRecognitionCtor();
-  const isSupported = !!SpeechRecognition;
+  const isSupported = !!SpeechRecognition && canUseMicrophone();
 
   /** Detaches handlers and stops/aborts the recognizer, always resetting state. */
   const teardown = useCallback(() => {
@@ -53,11 +58,13 @@ export const useSpeechRecognition = (): SpeechRecognitionHook => {
   }, [teardown]);
 
   const start = useCallback(() => {
-    if (!SpeechRecognition) {
-      setIsListening(false);
-      return;
-    }
     teardown();
+    setError(null);
+    if (!SpeechRecognition || !canUseMicrophone()) {
+      setError("unsupported");
+      endRef.current?.();
+      return false;
+    }
 
     let recognition: any;
     try {
@@ -67,6 +74,7 @@ export const useSpeechRecognition = (): SpeechRecognitionHook => {
       recognition.interimResults = true;
 
       recognition.onresult = (event: any) => {
+        if (recognitionRef.current !== recognition) return;
         let final = '';
         let interim = '';
         for (let i = 0; i < event.results.length; i++) {
@@ -79,10 +87,13 @@ export const useSpeechRecognition = (): SpeechRecognitionHook => {
       };
 
       const finishSession = () => {
-        if (recognitionRef.current === recognition) recognitionRef.current = null;
-        setIsListening(false);
+        if (recognitionRef.current !== recognition) return;
+        teardown();
+        endRef.current?.();
       };
       recognition.onerror = (event: any) => {
+        if (recognitionRef.current !== recognition) return;
+        if (event?.error !== 'no-speech') setError(event?.error || 'audio-error');
         if (event?.error !== 'aborted' && event?.error !== 'no-speech') {
           console.error('Speech recognition error:', event?.error);
         }
@@ -93,11 +104,14 @@ export const useSpeechRecognition = (): SpeechRecognitionHook => {
 
       recognitionRef.current = recognition;
       recognition.start();
-      setIsListening(true);
+      setIsListening(recognitionRef.current === recognition);
+      return recognitionRef.current === recognition;
     } catch (e) {
       console.error('Speech recognition failed to start:', e);
-      recognitionRef.current = null;
-      setIsListening(false);
+      teardown();
+      setError("start-failed");
+      endRef.current?.();
+      return false;
     }
   }, [SpeechRecognition, i18n.language, teardown]);
 
@@ -106,7 +120,16 @@ export const useSpeechRecognition = (): SpeechRecognitionHook => {
     setInterimTranscript('');
   }, []);
 
-  useEffect(() => () => teardown(), [teardown]);
+  useEffect(() => {
+    const interrupt = () => {
+      if (recognitionRef.current && document.visibilityState === 'hidden') {
+        teardown();
+        endRef.current?.();
+      }
+    };
+    document.addEventListener('visibilitychange', interrupt);
+    return () => { document.removeEventListener('visibilitychange', interrupt); teardown(); };
+  }, [teardown]);
 
-  return { transcript, interimTranscript, isListening, isSupported, start, stop, reset };
+  return { transcript, interimTranscript, isListening, isSupported, error, start, stop, reset };
 };

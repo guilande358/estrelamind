@@ -67,6 +67,7 @@ const OffloadPage = () => {
   const [muted, setMuted] = useState(() => localStorage.getItem("offload_muted") === "1");
   const [showPaywall, setShowPaywall] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const playbackGenerationRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
   const isPremium =
@@ -108,11 +109,13 @@ const OffloadPage = () => {
   // Resolves when the audio finished, so voice mode only listens again afterwards.
   const speakAsync = async (text: string): Promise<boolean> => {
     if (muted || !text) return false;
+    const generation = ++playbackGenerationRef.current;
     tts.stop();
     elevenLabs.stop();
     if (isPremium) {
       // Premium voice first; if it fails for any reason, use the device (female) voice
       const ok = await elevenLabs.speak(text);
+      if (generation !== playbackGenerationRef.current) return false;
       if (ok) return true;
     }
     return tts.speak(text);
@@ -550,6 +553,7 @@ const localNowTime = () => {
         open={aliceOpen}
         onOpenChange={setAliceOpen}
         onSend={(text) => handleSend(text, { silent: true })}
+        onStopSpeak={() => { playbackGenerationRef.current += 1; tts.stop(); elevenLabs.stop(); }}
         onSpeak={async (text) => { const ok = await speakAsync(text); return ok; }}
       />
     </div>

@@ -58,6 +58,10 @@ export const useSpeechSynthesis = (): SpeechSynthesisHook => {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const finishRef = useRef<((ok: boolean) => void) | null>(null);
   const cancelledRef = useRef(false);
+  const generationRef = useRef(0);
+  const delayRef = useRef<number | null>(null);
+  const watchdogRef = useRef<number | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const keepAliveRef = useRef<number | null>(null);
 
   const isSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -66,8 +70,10 @@ export const useSpeechSynthesis = (): SpeechSynthesisHook => {
   useEffect(() => {
     if (!isSupported) return;
     const load = () => {
-      const v = window.speechSynthesis.getVoices();
-      if (v.length) setVoices(v);
+      try {
+        const v = window.speechSynthesis.getVoices();
+        if (v.length) setVoices(v);
+      } catch { /* Some WebViews expose an unavailable synthesis service. */ }
     };
     load();
     window.speechSynthesis.addEventListener('voiceschanged', load);
@@ -113,21 +119,32 @@ export const useSpeechSynthesis = (): SpeechSynthesisHook => {
     const f = finishRef.current;
     finishRef.current = null;
     clearKeepAlive();
+    if (delayRef.current !== null) window.clearTimeout(delayRef.current);
+    if (watchdogRef.current !== null) window.clearTimeout(watchdogRef.current);
+    delayRef.current = null;
+    watchdogRef.current = null;
+    if (utteranceRef.current) {
+      utteranceRef.current.onend = null;
+      utteranceRef.current.onerror = null;
+      utteranceRef.current = null;
+    }
     setIsSpeaking(false);
     f?.(ok);
   }, []);
 
   const stop = useCallback(() => {
     cancelledRef.current = true;
-    if (isSupported) window.speechSynthesis.cancel();
-    finish(false);
+    generationRef.current += 1;
+    try { if (isSupported) window.speechSynthesis.cancel(); }
+    catch { /* Reset state even if the native service throws. */ }
+    finally { finish(false); }
   }, [isSupported, finish]);
 
   // Chrome bug: long speech gets paused after ~15s — a periodic resume keeps it alive.
   const startKeepAlive = () => {
     clearKeepAlive();
     keepAliveRef.current = window.setInterval(() => {
-      if (window.speechSynthesis.speaking) window.speechSynthesis.resume();
+      try { if (window.speechSynthesis.speaking) window.speechSynthesis.resume(); } catch { finish(false); }
     }, 5000);
   };
 
@@ -136,6 +153,7 @@ export const useSpeechSynthesis = (): SpeechSynthesisHook => {
       if (!isSupported || !text.trim()) return Promise.resolve(false);
       stop();
       cancelledRef.current = false;
+      const generation = generationRef.current;
 
       const chunks = splitChunks(text);
       const uiBase = (i18n.language || 'pt').toLowerCase().split(/[-_]/)[0];
@@ -149,40 +167,43 @@ export const useSpeechSynthesis = (): SpeechSynthesisHook => {
         startKeepAlive();
         let i = 0;
         const speakNext = () => {
-          if (cancelledRef.current || !finishRef.current) return;
+          if (generation !== generationRef.current || cancelledRef.current || !finishRef.current) return;
           if (i >= chunks.length) {
             finish(true);
             return;
           }
-          const u = new SpeechSynthesisUtterance(chunks[i++]);
-          u.lang = langTag;
-          if (voice) u.voice = voice;
-          u.rate = 1;
-          u.onend = speakNext;
-          u.onerror = () => {
-            if (cancelledRef.current) return;
-            if (i < chunks.length) speakNext();
-            else finish(true);
-          };
-          window.speechSynthesis.speak(u);
+          try {
+            const u = new SpeechSynthesisUtterance(chunks[i++]);
+            utteranceRef.current = u;
+            u.lang = langTag;
+            if (voice) u.voice = voice;
+            u.rate = 1;
+            u.onend = () => {
+              if (generation !== generationRef.current) return;
+              if (watchdogRef.current !== null) window.clearTimeout(watchdogRef.current);
+              u.onend = null;
+              u.onerror = null;
+              speakNext();
+            };
+            u.onerror = () => { if (generation === generationRef.current) stop(); };
+            watchdogRef.current = window.setTimeout(() => {
+              if (generation === generationRef.current) stop();
+            }, 45000);
+            window.speechSynthesis.speak(u);
+          } catch { if (generation === generationRef.current) stop(); }
         };
         // Chrome drops the first utterance if spoken right after cancel()
-        window.setTimeout(speakNext, 120);
+        delayRef.current = window.setTimeout(speakNext, 120);
       });
     },
     [isSupported, stop, pickVoice, i18n.language, finish]
   );
 
-  useEffect(
-    () => () => {
-      cancelledRef.current = true;
-      if (isSupported) window.speechSynthesis.cancel();
-      clearKeepAlive();
-      finishRef.current?.(false);
-      finishRef.current = null;
-    },
-    [isSupported]
-  );
+  useEffect(() => {
+    const interrupt = () => { if (document.visibilityState === 'hidden') stop(); };
+    document.addEventListener('visibilitychange', interrupt);
+    return () => { document.removeEventListener('visibilitychange', interrupt); stop(); };
+  }, [stop]);
 
   return { speak, stop, isSpeaking, isSupported };
 };

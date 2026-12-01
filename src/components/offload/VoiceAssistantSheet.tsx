@@ -8,7 +8,7 @@ import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 import { containsAny, stripTrailingStopWord } from "@/contexts/VoiceCaptureContext";
 import { cn } from "@/lib/utils";
-import { canUseMicrophone, releaseGlobalStream, stopStream } from "@/lib/audioStreams";
+import { canUseMicrophone, acquireMicrophone, stopStream } from "@/lib/audioStreams";
 
 interface Line {
   role: "user" | "assistant";
@@ -22,6 +22,7 @@ interface Props {
   onSend: (text: string) => Promise<string | undefined>;
   /** Speaks with the app's voice pipeline (Premium ElevenLabs + native fallback). Resolves when done. */
   onSpeak?: (text: string) => Promise<boolean>;
+  onStopSpeak?: () => void;
 }
 
 // Wait this long without new speech before assuming the user finished talking.
@@ -29,32 +30,31 @@ const SILENCE_MS = 1800;
 const STOP_WORDS = ["terminado", "terminei", "pronto", "finalizado", "acabei", "done", "finished", "stop", "listo", "fini"];
 
 /** Requests the real microphone and releases the stream right away. */
-const ensureMicrophone = async (): Promise<"ok" | "unsupported" | "notfound" | "denied"> => {
+const ensureMicrophone = async (signal: AbortSignal): Promise<"ok" | "unsupported" | "notfound" | "denied"> => {
   if (!canUseMicrophone()) return "unsupported";
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices?.();
-    if (devices && devices.length && !devices.some((d) => d.kind === "audioinput")) return "notfound";
-  } catch {
-    /* enumerateDevices may fail before permission is granted — ignore */
-  }
   let stream: MediaStream | null = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    return "ok";
+    stream = await acquireMicrophone(signal);
+    return stream ? "ok" : "denied";
   } catch (e: any) {
     if (e?.name === "NotFoundError" || e?.name === "OverconstrainedError") return "notfound";
     return "denied";
   } finally {
     stopStream(stream);
-    releaseGlobalStream();
   }
 };
 
-const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => {
+const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak, onStopSpeak }: Props) => {
   const { t } = useTranslation();
   const { toast } = useToast();
   const recognition = useSpeechRecognition();
   const tts = useSpeechSynthesis();
+  const { speak: nativeSpeak, stop: stopTts } = tts;
+  const sessionRef = useRef(0);
+  const startingRef = useRef(false);
+  const permissionRef = useRef<AbortController | null>(null);
+  const stopSpeakRef = useRef(onStopSpeak);
+  stopSpeakRef.current = onStopSpeak;
 
   const [lines, setLines] = useState<Line[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -78,6 +78,8 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
   // Alice is thinking or speaking, so she never talks over the user.
   const process = useCallback(
     async (text: string) => {
+      if (busyRef.current) return;
+      const session = sessionRef.current;
       busyRef.current = true;
       stop();
       reset();
@@ -86,26 +88,34 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
       setThinking(true);
       try {
         const reply = await onSend(text);
+        if (session !== sessionRef.current) return;
         if (reply) {
           setLines((p) => [...p, { role: "assistant", text: reply }]);
           setThinking(false);
           setSpeaking(true);
-          const ok = await (speakRef.current ? speakRef.current(reply) : tts.speak(reply));
+          const ok = await (speakRef.current ? speakRef.current(reply) : nativeSpeak(reply));
           if (!ok) setLines((p) => p); // reply stays visible in the chat even without audio
         }
       } catch (e) {
+        if (session !== sessionRef.current) return;
         console.error("voice assistant error", e);
         toast({ title: t("offload.errorProcess"), variant: "destructive" });
       } finally {
-        setSpeaking(false);
-        setThinking(false);
-        busyRef.current = false;
+        if (session === sessionRef.current) {
+          setSpeaking(false);
+          setThinking(false);
+          busyRef.current = false;
+        }
       }
     },
-    [onSend, reset, stop, t, toast, tts]
+    [onSend, reset, stop, t, toast, nativeSpeak]
   );
 
   const end = useCallback(() => {
+    sessionRef.current += 1;
+    startingRef.current = false;
+    permissionRef.current?.abort();
+    permissionRef.current = null;
     setActive(false);
     setGreeted(false);
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -114,9 +124,9 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
     setSpeaking(false);
     stop();
     reset();
-    tts.stop();
-    releaseGlobalStream();
-  }, [reset, stop, tts]);
+    stopTts();
+    stopSpeakRef.current?.();
+  }, [reset, stop, stopTts]);
 
   // Auto-send once the user stops talking (never mid-sentence).
   useEffect(() => {
@@ -149,21 +159,18 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
   // Resume continuous listening whenever Alice is neither thinking nor speaking.
   useEffect(() => {
     if (!open || !active) return;
-    if (thinking || speaking || tts.isSpeaking || isListening) return;
+    if (busyRef.current || startingRef.current || thinking || speaking || tts.isSpeaking || isListening || recognition.error) return;
     const id = setTimeout(() => start(), 350);
     return () => clearTimeout(id);
-  }, [open, active, thinking, speaking, tts.isSpeaking, isListening, start]);
+  }, [open, active, thinking, speaking, tts.isSpeaking, isListening, recognition.error, start]);
 
-  // Watchdog: mobile browsers drop continuous recognition silently — restart it.
   useEffect(() => {
-    if (!open || !active) return;
-    const id = setInterval(() => {
-      if (!busyRef.current && !thinking && !speaking && !tts.isSpeaking && !isListening) start();
-    }, 2500);
-    return () => clearInterval(id);
-  }, [open, active, thinking, speaking, tts.isSpeaking, isListening, start]);
+    if (!open || !recognition.error) return;
+    end();
+    toast({ title: t("offload.voiceUnsupported", { defaultValue: "Não foi possível iniciar o reconhecimento de voz neste dispositivo" }), variant: "destructive" });
+  }, [open, recognition.error, end, t, toast]);
 
-  const requestMic = useCallback(async () => {
+  const requestMic = useCallback(async (signal: AbortSignal) => {
     if (!isSupported) {
       toast({
         title: t("offload.voiceUnsupported", {
@@ -173,7 +180,8 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
       });
       return false;
     }
-    const state = await ensureMicrophone();
+    const state = await ensureMicrophone(signal);
+    if (signal.aborted) return false;
     if (state === "ok") return true;
     toast({
       title:
@@ -190,46 +198,52 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
   }, [isSupported, t, toast]);
 
   const begin = useCallback(async () => {
-    if (!(await requestMic())) return;
-    setActive(true);
-    reset();
-    if (!greeted) {
-      setGreeted(true);
-      const greeting = t("offload.aliceGreeting", {
-        defaultValue: "Oi! Aqui é a Alice. Pode falar comigo como se eu fosse uma amiga — o que você precisa hoje?",
-      });
-      setSpeaking(true);
-      try {
-        await (speakRef.current ? speakRef.current(greeting) : tts.speak(greeting));
-      } catch (e) {
-        console.error("greeting failed", e);
-      } finally {
+    if (startingRef.current || busyRef.current) return;
+    startingRef.current = true;
+    const session = ++sessionRef.current;
+    const controller = new AbortController();
+    permissionRef.current = controller;
+    const valid = () => session === sessionRef.current && !controller.signal.aborted;
+    try {
+      if (!(await requestMic(controller.signal)) || !valid()) return;
+      setActive(true);
+      reset();
+      busyRef.current = true;
+      if (!greeted) {
+        setGreeted(true);
+        const greeting = t("offload.aliceGreeting", {
+          defaultValue: "Oi! Aqui é a Alice. Pode falar comigo como se eu fosse uma amiga — o que você precisa hoje?",
+        });
+        setSpeaking(true);
+        await (speakRef.current ? speakRef.current(greeting) : nativeSpeak(greeting));
+      }
+      if (valid()) start();
+    } catch (e) {
+      if (valid()) { console.error("Voice session failed", e); end(); }
+    } finally {
+      if (session === sessionRef.current) {
+        startingRef.current = false;
+        busyRef.current = false;
+        permissionRef.current = null;
         setSpeaking(false);
+        setThinking(false);
       }
     }
-    start();
-  }, [requestMic, start, reset, greeted, tts, t]);
+  }, [requestMic, start, reset, greeted, nativeSpeak, t, end]);
 
-  // On open: request the real microphone and start the conversation right away.
   useEffect(() => {
-    if (!open) {
-      end();
-      setLines([]);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      if (cancelled) return;
-      await begin();
-    })();
-    return () => {
-      cancelled = true;
-    };
+    if (!open) { end(); setLines([]); return; }
+    void begin();
+    return end;
+    // Start only on an explicit sheet transition, not when a callback changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, end]);
 
-  // Release mic and speech when the component unmounts
-  useEffect(() => () => end(), [end]);
+  useEffect(() => {
+    const interrupt = () => { if (document.visibilityState === 'hidden') end(); };
+    document.addEventListener('visibilitychange', interrupt);
+    return () => { document.removeEventListener('visibilitychange', interrupt); end(); };
+  }, [end]);
 
   const statusText = thinking
     ? t("offload.thinking")
@@ -240,7 +254,7 @@ const VoiceAssistantSheet = ({ open, onOpenChange, onSend, onSpeak }: Props) => 
     : t("offload.assistantIdle", { defaultValue: "Toque para falar" });
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={(next) => { if (!next) end(); onOpenChange(next); }}>
       <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl flex flex-col">
         <SheetHeader className="text-left">
           <SheetTitle className="flex items-center gap-2">

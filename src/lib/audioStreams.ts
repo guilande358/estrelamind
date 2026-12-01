@@ -1,42 +1,49 @@
-/** Shared helpers to request and always release the microphone (web + Capacitor WebView). */
-
+/** Microphone ownership and cancellation helpers for browsers and Capacitor WebViews. */
 declare global {
-  interface Window {
-    localStream?: MediaStream | null;
-  }
+  interface Window { localStream?: MediaStream | null; }
 }
 
 export const canUseMicrophone = (): boolean =>
-  typeof navigator !== 'undefined' &&
-  typeof navigator.mediaDevices?.getUserMedia === 'function' &&
-  (typeof window === 'undefined' || window.isSecureContext !== false);
+  typeof window !== 'undefined' && window.isSecureContext === true &&
+  typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
 
 export const stopStream = (stream?: MediaStream | null) => {
   if (!stream) return;
-  try {
-    stream.getTracks().forEach((track) => {
-      try { track.stop(); } catch { /* ignore */ }
-    });
-  } catch { /* ignore */ }
+  for (const track of stream.getTracks()) {
+    try { track.stop(); } catch { /* Continue releasing the other tracks. */ }
+  }
+  if (typeof window !== 'undefined' && window.localStream === stream) window.localStream = null;
 };
 
-/** Stops any globally tracked stream and clears the reference. */
 export const releaseGlobalStream = () => {
   if (typeof window === 'undefined') return;
-  stopStream(window.localStream);
+  const stream = window.localStream;
   window.localStream = null;
+  stopStream(stream);
 };
 
-/** Requests the mic, tracks it globally. Returns null when unavailable or denied. */
-export const acquireMicrophone = async (): Promise<MediaStream | null> => {
-  if (!canUseMicrophone()) return null;
-  releaseGlobalStream();
+/** A cancelled permission request may still resolve: release that late stream immediately. */
+export const acquireMicrophone = async (signal?: AbortSignal): Promise<MediaStream | null> => {
+  if (!canUseMicrophone() || signal?.aborted) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelled = false;
+  let cancel = () => {};
+  const cancellation = new Promise<null>((resolve) => {
+    cancel = () => { cancelled = true; resolve(null); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(cancel, 20000);
+  });
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    window.localStream = stream;
-    return stream;
-  } catch (e) {
-    console.error('Microphone unavailable:', e);
+    const request = navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      if (cancelled || signal?.aborted) { stopStream(stream); return null; }
+      window.localStream = stream;
+      return stream;
+    });
+    return await Promise.race([request, cancellation]);
+  } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 };

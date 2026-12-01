@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { canUseMicrophone, releaseGlobalStream, stopStream } from "@/lib/audioStreams";
+import { canUseMicrophone, acquireMicrophone, stopStream } from "@/lib/audioStreams";
 
 export const ALICE_AGENT_ID = "agent_9401m1nnwgxtf0yt8m5zydk620rd";
 
@@ -27,11 +27,16 @@ const AliceAgentSheetInner = ({ open, onOpenChange }: Props) => {
   const [connecting, setConnecting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const sessionRef = useRef(0);
+  const startingRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const endRef = useRef<() => void>(() => {});
   const conversation = useConversation({
     onConnect: () => setConnecting(false),
     onDisconnect: () => setConnecting(false),
     onError: (error: unknown) => {
       setConnecting(false);
+      endRef.current();
       console.error("Alice agent error:", error);
       toast({
         title: t("offload.agentError", { defaultValue: "Erro na chamada com a Alice" }),
@@ -49,6 +54,7 @@ const AliceAgentSheetInner = ({ open, onOpenChange }: Props) => {
     },
   });
 
+  const { startSession, endSession } = conversation;
   const status = conversation.status;
   const isConnected = status === "connected";
 
@@ -57,23 +63,32 @@ const AliceAgentSheetInner = ({ open, onOpenChange }: Props) => {
   }, [lines.length]);
 
   const start = useCallback(async () => {
+    if (startingRef.current) return;
     if (!canUseMicrophone()) {
       toast({ title: t("offload.micUnsupported", { defaultValue: "Este dispositivo não permite usar o microfone" }), variant: "destructive" });
       return;
     }
+    startingRef.current = true;
+    const session = ++sessionRef.current;
+    const controller = new AbortController();
+    controllerRef.current = controller;
     setConnecting(true);
     let checkStream: MediaStream | null = null;
     try {
       // Check permission, then release the mic right away so WebRTC can take it cleanly
-      checkStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      checkStream = await acquireMicrophone(controller.signal);
+      if (session !== sessionRef.current || controller.signal.aborted) return;
+      if (!checkStream) throw new Error("Microphone unavailable");
       stopStream(checkStream);
       checkStream = null;
-      releaseGlobalStream();
-      await conversation.startSession({
+      await startSession({
         agentId: ALICE_AGENT_ID,
         connectionType: "webrtc",
       });
+      if (session !== sessionRef.current || controller.signal.aborted) await endSession();
     } catch (e) {
+      if (session !== sessionRef.current) return;
+      try { await endSession(); } catch { /* SDK also cleans partial connections. */ }
       console.error("Failed to start Alice session:", e);
       setConnecting(false);
       toast({
@@ -84,36 +99,39 @@ const AliceAgentSheetInner = ({ open, onOpenChange }: Props) => {
       });
     } finally {
       stopStream(checkStream);
+      startingRef.current = false;
+      if (session === sessionRef.current) setConnecting(false);
     }
-  }, [conversation, t, toast]);
+  }, [startSession, endSession, t, toast]);
 
   const stop = useCallback(async () => {
+    sessionRef.current += 1;
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setConnecting(false);
     try {
-      await conversation.endSession();
+      await endSession();
     } catch (e) {
       console.error(e);
     } finally {
       setConnecting(false);
-      releaseGlobalStream();
     }
-  }, [conversation]);
+  }, [endSession]);
+  endRef.current = () => { void stop(); };
 
-  // Always end the session if the sheet unmounts mid-call
   useEffect(() => {
-    return () => {
-      try { void Promise.resolve(conversation.endSession()).catch(() => {}); } catch { /* ignore */ }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!open) { void stop(); setLines([]); }
+    return () => { void stop(); };
+  }, [open, stop]);
 
-  // End the call when the sheet closes
   useEffect(() => {
-    if (!open && isConnected) stop();
-    if (!open) setLines([]);
-  }, [open, isConnected, stop]);
+    const interrupt = () => { if (document.visibilityState === 'hidden') void stop(); };
+    document.addEventListener('visibilitychange', interrupt);
+    return () => document.removeEventListener('visibilitychange', interrupt);
+  }, [stop]);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={(next) => { if (!next) void stop(); onOpenChange(next); }}>
       <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl flex flex-col">
         <SheetHeader className="text-left">
           <SheetTitle className="flex items-center gap-2">
