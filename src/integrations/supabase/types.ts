@@ -28,6 +28,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string | null
           created_at?: string
@@ -71,6 +72,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           category?: string | null
@@ -111,6 +113,7 @@ export type Database = {
           role: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -150,6 +153,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -205,6 +209,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -253,6 +258,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string | null
           completed?: boolean | null
@@ -288,6 +294,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -307,9 +314,12 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      consume_offload_quota: { Args: never; Returns: Json }
-      gen_payment_reference: { Args: never; Returns: string }
-      tick_login: { Args: never; Returns: Json }
+      consume_offload_quota: { Args: Record<PropertyKey, never>; Returns: Json }
+      gen_payment_reference: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      tick_login: { Args: Record<PropertyKey, never>; Returns: Json }
     }
     Enums: {
       app_role: "admin" | "user"
