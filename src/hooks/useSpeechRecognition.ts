@@ -25,7 +25,7 @@ const getRecognitionCtor = (): any =>
     ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null
     : null;
 
-export const useSpeechRecognition = (onSessionEnd?: () => void): SpeechRecognitionHook => {
+export const useSpeechRecognition = (onSessionEnd?: (error?: string) => void): SpeechRecognitionHook => {
   const { i18n } = useTranslation();
   const [transcript, setTranscript] = useState('');
   const [interimTranscript, setInterimTranscript] = useState('');
@@ -86,10 +86,10 @@ export const useSpeechRecognition = (onSessionEnd?: () => void): SpeechRecogniti
         setInterimTranscript(interim);
       };
 
-      const finishSession = () => {
+      const finishSession = (error?: string) => {
         if (recognitionRef.current !== recognition) return;
         teardown();
-        endRef.current?.();
+        endRef.current?.(error);
       };
       recognition.onerror = (event: any) => {
         if (recognitionRef.current !== recognition) return;
@@ -97,10 +97,10 @@ export const useSpeechRecognition = (onSessionEnd?: () => void): SpeechRecogniti
         if (event?.error !== 'aborted' && event?.error !== 'no-speech') {
           console.error('Speech recognition error:', event?.error);
         }
-        finishSession();
+        finishSession(event?.error || "audio-error");
       };
-      recognition.onend = finishSession;
-      recognition.onabort = finishSession;
+      recognition.onend = () => finishSession();
+      recognition.onabort = () => finishSession("aborted");
 
       recognitionRef.current = recognition;
       recognition.start();

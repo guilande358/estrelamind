@@ -10,8 +10,8 @@ import { acquireMicrophone, canUseMicrophone, stopStream } from "@/lib/audioStre
 
 const VoiceCaptureOverlay = () => {
   const { isOpen, close, setPendingText } = useVoiceCapture();
-  const endedRef = useRef<() => void>(() => {});
-  const speech = useSpeechRecognition(() => endedRef.current());
+  const endedRef = useRef<(error?: string) => void>(() => {});
+  const speech = useSpeechRecognition((error) => endedRef.current(error));
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
@@ -33,7 +33,7 @@ const VoiceCaptureOverlay = () => {
     audioCtxRef.current = null;
     setLevel(0);
   }, []);
-  endedRef.current = () => { releaseAudioStreams(); close(); };
+
 
   // Start microphone visualizer + recognition when opened
   useEffect(() => {
@@ -127,6 +127,11 @@ const VoiceCaptureOverlay = () => {
       setPendingText(cleaned);
       if (location.pathname !== "/offload") navigate("/offload");
     }
+  };
+
+  endedRef.current = (error) => {
+    if (error) { releaseAudioStreams(); close(); }
+    else finish();
   };
 
   const cancel = () => {

@@ -1,6 +1,5 @@
 import { Window } from 'happy-dom';
 import { beforeEach, afterEach, describe, expect, mock, test } from 'bun:test';
-import { createElement } from 'react';
 
 const dom = new Window({ url: 'http://localhost:8080' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'MutationObserver']) {
@@ -11,10 +10,10 @@ Object.defineProperty(dom, 'isSecureContext', { configurable: true, value: true 
 mock.module('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'pt-BR' } }) }));
 mock.module('@/integrations/supabase/client', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test-only' } } }) } } }));
 const { renderHook, act, cleanup } = await import('@testing-library/react');
-const { useSpeechRecognition } = await import('../hooks/useSpeechRecognition');
-const { useSpeechSynthesis } = await import('../hooks/useSpeechSynthesis');
-const { useElevenLabs } = await import('../hooks/useElevenLabs');
-const { acquireMicrophone, stopStream, canUseMicrophone } = await import('../lib/audioStreams');
+const { useSpeechRecognition } = await import('../src/hooks/useSpeechRecognition');
+const { useSpeechSynthesis } = await import('../src/hooks/useSpeechSynthesis');
+const { useElevenLabs } = await import('../src/hooks/useElevenLabs');
+const { acquireMicrophone, stopStream, canUseMicrophone } = await import('../src/lib/audioStreams');
 
 const stream = () => {
   const stopA = mock(() => {}), stopB = mock(() => {});
