@@ -9,8 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
-import { useElevenLabs } from "@/hooks/useElevenLabs";
+import { useCloudTTS } from "@/hooks/useCloudTTS";
 import { useProfile } from "@/hooks/useProfile";
 import { useTasks } from "@/hooks/useTasks";
 import { useEvents } from "@/hooks/useEvents";
@@ -49,8 +48,7 @@ const OffloadPage = () => {
   const { toast } = useToast();
   const { user } = useAuth();
   const { data: profile } = useProfile();
-  const tts = useSpeechSynthesis();
-  const elevenLabs = useElevenLabs();
+  const cloudTts = useCloudTTS();
   const { createTask } = useTasks();
   const { createEvent } = useEvents();
   const { createExpense } = useExpenses();
@@ -110,15 +108,17 @@ const OffloadPage = () => {
   const speakAsync = async (text: string): Promise<boolean> => {
     if (muted || !text) return false;
     const generation = ++playbackGenerationRef.current;
-    tts.stop();
-    elevenLabs.stop();
-    if (isPremium) {
-      // Premium voice first; if it fails for any reason, use the device (female) voice
-      const ok = await elevenLabs.speak(text);
-      if (generation !== playbackGenerationRef.current) return false;
-      if (ok) return true;
+    const ok = await cloudTts.speak(text);
+    if (generation !== playbackGenerationRef.current) return false;
+    if (!ok) {
+      toast({
+        title: t("offload.voiceUnavailable", {
+          defaultValue: "Não foi possível gerar áudio agora. A resposta continua disponível em texto.",
+        }),
+        variant: "destructive",
+      });
     }
-    return tts.speak(text);
+    return ok;
   };
   const speak = (text: string) => { void speakAsync(text); };
 
@@ -553,7 +553,7 @@ const localNowTime = () => {
         open={aliceOpen}
         onOpenChange={setAliceOpen}
         onSend={(text) => handleSend(text, { silent: true })}
-        onStopSpeak={() => { playbackGenerationRef.current += 1; tts.stop(); elevenLabs.stop(); }}
+        onStopSpeak={() => { playbackGenerationRef.current += 1; cloudTts.stop(); }}
         onSpeak={async (text) => { const ok = await speakAsync(text); return ok; }}
       />
     </div>

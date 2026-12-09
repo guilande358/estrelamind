@@ -20,7 +20,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   /** Sends the recognised text through the app AI pipeline and returns the reply. */
   onSend: (text: string) => Promise<string | undefined>;
-  /** Speaks with the app's voice pipeline (Premium ElevenLabs + native fallback). Resolves when done. */
+  /** Speaks with the app's voice pipeline. Resolves when playback ends or is cancelled. */
   onSpeak?: (text: string) => Promise<boolean>;
   onStopSpeak?: () => void;
 }

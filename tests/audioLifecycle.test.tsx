@@ -12,7 +12,9 @@ mock.module('@/integrations/supabase/client', () => ({ supabase: { auth: { getSe
 const { renderHook, act, cleanup } = await import('@testing-library/react');
 const { useSpeechRecognition } = await import('../src/hooks/useSpeechRecognition');
 const { useSpeechSynthesis } = await import('../src/hooks/useSpeechSynthesis');
-const { useElevenLabs } = await import('../src/hooks/useElevenLabs');
+const { useCloudTTS } = await import('../src/hooks/useCloudTTS');
+const { resolveSpeechLanguage, EXPLICIT_SPEECH_LANGUAGE_KEY } = await import('../src/lib/speechLanguage');
+const { scheduleVoiceSilence, VOICE_CAPTURE_SILENCE_MS } = await import('../src/lib/voiceSilence');
 const { acquireMicrophone, stopStream, canUseMicrophone } = await import('../src/lib/audioStreams');
 
 const stream = () => {
@@ -31,6 +33,7 @@ class Utterance {
 }
 let synth: any;
 beforeEach(() => {
+  dom.localStorage.clear();
   Object.defineProperty(dom, 'isSecureContext', { configurable: true, value: true });
   Object.defineProperty(dom.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: mock(async () => stream().value) } });
   (dom as any).SpeechRecognition = Recognition;
@@ -68,6 +71,20 @@ describe('microphone ownership', () => {
 });
 
 describe('recognition lifecycle', () => {
+  test('defaults speech recognition to Portuguese when the device language was only auto-detected', () => {
+    dom.localStorage.setItem('mindflow_language', 'en-US');
+    expect(resolveSpeechLanguage(null)).toBe('pt-BR');
+  });
+  test('respects a language explicitly selected in the app', () => {
+    dom.localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, 'fr-FR');
+    expect(resolveSpeechLanguage(dom.localStorage.getItem(EXPLICIT_SPEECH_LANGUAGE_KEY))).toBe('fr-FR');
+  });
+  test('starts browser recognition in the configured speech language', () => {
+    dom.localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, 'en-US');
+    const { result } = renderHook(() => useSpeechRecognition());
+    act(() => { result.current.start(); });
+    expect(Recognition.latest.lang).toBe('en-US');
+  });
   for (const event of ['onend', 'onerror', 'onabort']) {
     test(`${event} releases the recognizer and resets listening`, () => {
       const ended = mock(() => {}); const { result } = renderHook(() => useSpeechRecognition(ended));
@@ -105,15 +122,33 @@ describe('synthesis lifecycle', () => {
     const u = synth.speak.mock.calls[0][0]; act(() => { u.onerror(); });
     expect(await completion).toBe(false); expect(result.current.isSpeaking).toBe(false);
   });
-  test('ElevenLabs cancellation settles while its request is pending', async () => {
+  test('cloud TTS cancellation settles while its request is pending', async () => {
     const originalFetch = globalThis.fetch; let signal: AbortSignal | undefined;
     globalThis.fetch = mock((_input: any, init: any) => { signal = init.signal; return new Promise<Response>(() => {}); }) as any;
     try {
-      const { result } = renderHook(() => useElevenLabs()); let completion: Promise<boolean> = Promise.resolve(true);
+      const { result } = renderHook(() => useCloudTTS()); let completion: Promise<boolean> = Promise.resolve(true);
       await act(async () => { completion = result.current.speak('Olá'); await Promise.resolve(); });
       act(() => { result.current.stop(); });
       expect(await completion).toBe(false); expect(signal?.aborted).toBe(true);
       expect(result.current.isSpeaking).toBe(false); expect(result.current.isLoading).toBe(false);
     } finally { globalThis.fetch = originalFetch; }
+  });
+});
+
+describe('Offload silence completion', () => {
+  test('uses the expected natural pause before automatic submission', () => {
+    expect(VOICE_CAPTURE_SILENCE_MS).toBe(1800);
+  });
+  test('completes after silence and can be cancelled by continued speech', async () => {
+    let completed = false;
+    let cancel = scheduleVoiceSilence(() => { completed = true; }, 25);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(completed).toBe(true);
+
+    completed = false;
+    cancel = scheduleVoiceSilence(() => { completed = true; }, 25);
+    cancel();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(completed).toBe(false);
   });
 });

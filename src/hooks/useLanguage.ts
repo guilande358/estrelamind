@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/integrations/supabase/client';
 import { type SupportedLanguage, supportedLanguages } from '@/i18n';
+import { EXPLICIT_SPEECH_LANGUAGE_KEY } from '@/lib/speechLanguage';
 
 export const useLanguage = () => {
   const { i18n } = useTranslation();
@@ -11,6 +12,7 @@ export const useLanguage = () => {
   const setLanguage = useCallback(async (lang: SupportedLanguage) => {
     await i18n.changeLanguage(lang);
     localStorage.setItem('mindflow_language', lang);
+    localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, lang);
 
     // Try to save to profile if logged in
     try {
@@ -39,6 +41,7 @@ export const useLanguage = () => {
         if (lang && supportedLanguages.includes(lang as SupportedLanguage)) {
           await i18n.changeLanguage(lang);
           localStorage.setItem('mindflow_language', lang);
+          localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, lang);
         }
       }
     } catch {

@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import { canUseMicrophone } from '@/lib/audioStreams';
+import { getPreferredSpeechLanguage } from '@/lib/speechLanguage';
 
 interface SpeechRecognitionHook {
   transcript: string;
@@ -13,20 +13,12 @@ interface SpeechRecognitionHook {
   reset: () => void;
 }
 
-const langMap: Record<string, string> = {
-  'pt-BR': 'pt-BR',
-  'en-US': 'en-US',
-  'fr-FR': 'fr-FR',
-  'es-ES': 'es-ES',
-};
-
 const getRecognitionCtor = (): any =>
   typeof window !== 'undefined'
     ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null
     : null;
 
 export const useSpeechRecognition = (onSessionEnd?: (error?: string) => void): SpeechRecognitionHook => {
-  const { i18n } = useTranslation();
   const [transcript, setTranscript] = useState('');
   const [interimTranscript, setInterimTranscript] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -69,7 +61,7 @@ export const useSpeechRecognition = (onSessionEnd?: (error?: string) => void): S
     let recognition: any;
     try {
       recognition = new SpeechRecognition();
-      recognition.lang = langMap[i18n.language] || 'pt-BR';
+      recognition.lang = getPreferredSpeechLanguage();
       recognition.continuous = true;
       recognition.interimResults = true;
 
@@ -113,7 +105,7 @@ export const useSpeechRecognition = (onSessionEnd?: (error?: string) => void): S
       endRef.current?.();
       return false;
     }
-  }, [SpeechRecognition, i18n.language, teardown]);
+  }, [SpeechRecognition, teardown]);
 
   const reset = useCallback(() => {
     setTranscript('');

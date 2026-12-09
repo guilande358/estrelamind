@@ -111,6 +111,7 @@
     "autoCreated": "{{count}} item created automatically",
     "autoCreated_plural": "{{count}} items created automatically",
     "errorProcess": "Failed to process. Try again.",
+    "voiceUnavailable": "Voice playback is unavailable right now. The reply is still available as text.",
     "mute": "Mute voice",
     "unmute": "Unmute voice",
     "readUnread": "Read unread",

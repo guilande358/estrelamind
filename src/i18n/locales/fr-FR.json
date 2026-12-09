@@ -111,6 +111,7 @@
     "autoCreated": "{{count}} élément créé automatiquement",
     "autoCreated_plural": "{{count}} éléments créés automatiquement",
     "errorProcess": "Échec du traitement. Réessayez.",
+    "voiceUnavailable": "La lecture vocale est indisponible pour le moment. La réponse reste disponible en texte.",
     "mute": "Couper la voix",
     "unmute": "Activer la voix",
     "readUnread": "Lire les non lus",

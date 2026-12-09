@@ -111,6 +111,7 @@
     "autoCreated": "{{count}} item criado automaticamente",
     "autoCreated_plural": "{{count}} itens criados automaticamente",
     "errorProcess": "Erro ao processar. Tente novamente.",
+    "voiceUnavailable": "Não foi possível gerar áudio agora. A resposta continua disponível em texto.",
     "mute": "Silenciar voz",
     "unmute": "Ativar voz",
     "readUnread": "Ler não lidas",
