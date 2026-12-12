@@ -98,10 +98,13 @@ Deno.serve(async (req) => {
     if (bytes.length === 0) return jsonResponse(502, "empty_audio_response");
 
     const contentType = audio.contentType.toLowerCase();
-    const alreadyWave = hasWaveHeader(bytes) || contentType.includes("wav");
-    const compressed = contentType.includes("mpeg") || contentType.includes("ogg") || contentType.includes("flac");
-    const bodyBytes = alreadyWave || compressed ? bytes : wrapPcmAsWav(bytes);
-    const outputType = alreadyWave || !compressed ? "audio/wav" : audio.contentType;
+    const alreadyWave = hasWaveHeader(bytes);
+    const encodedAudio = ["mpeg", "mp3", "ogg", "flac", "aac", "webm", "mp4"].some((format) =>
+      contentType.includes(format)
+    );
+    if (contentType.includes("wav") && !alreadyWave) return jsonResponse(502, "invalid_wave_response");
+    const bodyBytes = alreadyWave || encodedAudio ? bytes : wrapPcmAsWav(bytes);
+    const outputType = alreadyWave || !encodedAudio ? "audio/wav" : audio.contentType;
 
     return new Response(bodyBytes, {
       headers: {

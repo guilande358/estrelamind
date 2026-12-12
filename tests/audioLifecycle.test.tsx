@@ -13,7 +13,7 @@ const { renderHook, act, cleanup } = await import('@testing-library/react');
 const { useSpeechRecognition } = await import('../src/hooks/useSpeechRecognition');
 const { useSpeechSynthesis } = await import('../src/hooks/useSpeechSynthesis');
 const { useCloudTTS } = await import('../src/hooks/useCloudTTS');
-const { resolveSpeechLanguage, EXPLICIT_SPEECH_LANGUAGE_KEY } = await import('../src/lib/speechLanguage');
+const { getPreferredSpeechLanguage, EXPLICIT_SPEECH_LANGUAGE_KEY } = await import('../src/lib/speechLanguage');
 const { scheduleVoiceSilence, VOICE_CAPTURE_SILENCE_MS } = await import('../src/lib/voiceSilence');
 const { acquireMicrophone, stopStream, canUseMicrophone } = await import('../src/lib/audioStreams');
 
@@ -73,17 +73,23 @@ describe('microphone ownership', () => {
 describe('recognition lifecycle', () => {
   test('defaults speech recognition to Portuguese when the device language was only auto-detected', () => {
     dom.localStorage.setItem('mindflow_language', 'en-US');
-    expect(resolveSpeechLanguage(null)).toBe('pt-BR');
+    expect(getPreferredSpeechLanguage()).toBe('pt-BR');
   });
   test('respects a language explicitly selected in the app', () => {
     dom.localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, 'fr-FR');
-    expect(resolveSpeechLanguage(dom.localStorage.getItem(EXPLICIT_SPEECH_LANGUAGE_KEY))).toBe('fr-FR');
+    expect(getPreferredSpeechLanguage()).toBe('fr-FR');
   });
   test('starts browser recognition in the configured speech language', () => {
     dom.localStorage.setItem(EXPLICIT_SPEECH_LANGUAGE_KEY, 'en-US');
     const { result } = renderHook(() => useSpeechRecognition());
     act(() => { result.current.start(); });
     expect(Recognition.latest.lang).toBe('en-US');
+  });
+  test('does not open a second media stream for speech recognition', () => {
+    const getUserMedia = dom.navigator.mediaDevices.getUserMedia;
+    const { result } = renderHook(() => useSpeechRecognition());
+    act(() => { result.current.start(); });
+    expect(getUserMedia).not.toHaveBeenCalled();
   });
   for (const event of ['onend', 'onerror', 'onabort']) {
     test(`${event} releases the recognizer and resets listening`, () => {
