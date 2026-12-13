@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
-import { generateSpeech, GatewayError } from "npm:@lovable.dev/ai-gateway@0.1.22";
+import { generateSpeech, GatewayError } from "npm:@lovable.dev/ai-gateway";
 import { z } from "npm:zod@3.25.76";
+import { hasWaveHeader, wrapPcmAsWav } from "../_shared/audio.ts";
 import type {} from "../_shared/ai-gateway/models.d.ts";
 
 const RequestSchema = z.object({
@@ -20,39 +21,6 @@ const jsonResponse = (status: number, error: string) => new Response(JSON.string
   status,
   headers: { ...corsHeaders, "Content-Type": "application/json" },
 });
-
-const writeText = (view: DataView, offset: number, value: string) => {
-  for (let index = 0; index < value.length; index += 1) {
-    view.setUint8(offset + index, value.charCodeAt(index));
-  }
-};
-
-const wrapPcmAsWav = (pcm: Uint8Array, sampleRate = 24000): Uint8Array => {
-  const dataLength = pcm.byteLength - (pcm.byteLength % 2);
-  const wav = new Uint8Array(44 + dataLength);
-  const view = new DataView(wav.buffer);
-
-  writeText(view, 0, "RIFF");
-  view.setUint32(4, 36 + dataLength, true);
-  writeText(view, 8, "WAVE");
-  writeText(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeText(view, 36, "data");
-  view.setUint32(40, dataLength, true);
-  wav.set(pcm.subarray(0, dataLength), 44);
-  return wav;
-};
-
-const hasWaveHeader = (audio: Uint8Array) =>
-  audio.length >= 12 &&
-  String.fromCharCode(...audio.subarray(0, 4)) === "RIFF" &&
-  String.fromCharCode(...audio.subarray(8, 12)) === "WAVE";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });

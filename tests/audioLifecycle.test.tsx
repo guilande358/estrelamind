@@ -16,6 +16,7 @@ const { useCloudTTS } = await import('../src/hooks/useCloudTTS');
 const { getPreferredSpeechLanguage, EXPLICIT_SPEECH_LANGUAGE_KEY } = await import('../src/lib/speechLanguage');
 const { scheduleVoiceSilence, VOICE_CAPTURE_SILENCE_MS } = await import('../src/lib/voiceSilence');
 const { acquireMicrophone, stopStream, canUseMicrophone } = await import('../src/lib/audioStreams');
+const { wrapPcmAsWav, hasWaveHeader } = await import('../supabase/functions/_shared/audio');
 
 const stream = () => {
   const stopA = mock(() => {}), stopB = mock(() => {});
@@ -156,5 +157,22 @@ describe('Offload silence completion', () => {
     cancel();
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(completed).toBe(false);
+  });
+});
+
+describe('cloud audio compatibility', () => {
+  test('wraps mono 24 kHz PCM in a valid WAV header for WebViews', () => {
+    const wav = wrapPcmAsWav(new Uint8Array([1, 2, 3, 4]));
+    const view = new DataView(wav.buffer);
+    expect(hasWaveHeader(wav)).toBe(true);
+    expect(wav.length).toBe(48);
+    expect(view.getUint32(24, true)).toBe(24000);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(40, true)).toBe(4);
+  });
+  test('trims an incomplete final PCM sample before writing WAV sizes', () => {
+    const wav = wrapPcmAsWav(new Uint8Array([10, 11, 12]));
+    expect(wav.length).toBe(46);
+    expect(new DataView(wav.buffer).getUint32(40, true)).toBe(2);
   });
 });
